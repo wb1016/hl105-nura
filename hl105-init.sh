@@ -105,6 +105,22 @@ if [ ! -x "$ROOTFS/sbin/init" ] || \
 	fail "$USR is not a Nura rootfs"
 fi
 
+# `pmbootstrap install --split` writes a /boot entry into the rootfs fstab for
+# the separate ext2 boot partition it creates (UUID of homelearn-hl105-boot.img).
+# The HL105 has no /boot partition: kernel, initramfs and DTB live in the stock
+# Android `boot` partition. With that entry left in place, systemd waits for the
+# missing UUID, fails /boot and local-fs.target, and drops to emergency mode.
+# The root entry stays (its UUID is the flashed rootfs image).
+if [ -f "$ROOTFS/etc/fstab" ] && \
+   grep -Eq '^[[:space:]]*[^#[:space:]]+[[:space:]]+/boot([[:space:]]|$)' \
+	"$ROOTFS/etc/fstab"; then
+	log "removing stale /boot entry from $ROOTFS/etc/fstab"
+	grep -vE '^[[:space:]]*[^#[:space:]]+[[:space:]]+/boot([[:space:]]|$)' \
+		"$ROOTFS/etc/fstab" > "$ROOTFS/etc/fstab.hl105" 2>/dev/null || true
+	cat "$ROOTFS/etc/fstab.hl105" > "$ROOTFS/etc/fstab"
+	rm -f "$ROOTFS/etc/fstab.hl105"
+fi
+
 {
 	echo "--- rootfs handoff"
 	echo "root=$USR"

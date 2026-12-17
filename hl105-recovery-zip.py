@@ -112,11 +112,16 @@ flash() {{
 verify() {{
 \tdev=$1
 \texpected=$2
-\tblocks=$3
-\tsize=$4
+\tsize=$3
+\t# TWRP 3.0.2 toybox head has no -c; read exact byte count with dd.
+\tfull=$((size / 4096))
+\trem=$((size % 4096))
 \tui "Read-back $dev..."
-\tset -- $(dd if="$dev" bs=4096 count="$blocks" 2>/dev/null \\
-\t\t| head -c "$size" | sha1sum)
+\tset -- $({{ \\
+\t\t[ "$full" -eq 0 ] || dd if="$dev" bs=4096 count="$full" 2>/dev/null
+\t\t[ "$rem" -eq 0 ] || dd if="$dev" bs=4096 skip="$full" count=1 2>/dev/null \\
+\t\t\t| dd bs=1 count="$rem" 2>/dev/null
+\t}} | sha1sum)
 \t[ "$1" = "$expected" ] || die "$dev read-back mismatch (got $1)"
 }}
 
@@ -138,8 +143,8 @@ check_payload "{bundle}/rootfs.img.{ext}" "{root_sha1}"
 flash "{bundle}/boot.img.{ext}" "boot.img" "{byname}/boot"
 flash "{bundle}/rootfs.img.{ext}" "rootfs.img" "{byname}/userdata"
 
-verify "{byname}/boot" "{boot_sha1}" "{boot_blocks}" "{boot_size}"
-verify "{byname}/userdata" "{root_sha1}" "{root_blocks}" "{root_size}"
+verify "{byname}/boot" "{boot_sha1}" "{boot_size}"
+verify "{byname}/userdata" "{root_sha1}" "{root_size}"
 
 resize_ext4 "{byname}/userdata"
 
@@ -238,8 +243,6 @@ def cmd_build(args) -> int:
             root_sha1=payloads[f"rootfs.img.{m['ext']}"][1],
             boot_size=payloads[f"boot.img.{m['ext']}"][2],
             root_size=payloads[f"rootfs.img.{m['ext']}"][2],
-            boot_blocks=(payloads[f"boot.img.{m['ext']}"][2] + 4095) // 4096,
-            root_blocks=(payloads[f"rootfs.img.{m['ext']}"][2] + 4095) // 4096,
         )
 
         with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_STORED) as zf:
