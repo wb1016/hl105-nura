@@ -225,8 +225,13 @@ __marimo__/
 # repo specific
 recovery.img.xz
 recovery.img
+twrp_hl105.img
 
 blobs/*
 !blobs/README.txt
 dumps/*
 !dumps/README.txt
+logos/*
+!logos/README.txt
+
+out/*

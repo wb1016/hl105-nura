@@ -29,7 +29,7 @@ Usage:
 
 Inputs (from `pmbootstrap export`, symlinks are followed):
     vmlinuz                       kernel zImage
-    initramfs                     (gzip) newc cpio
+    initramfs                     newc cpio (optionally gzip/zstd/xz/bzip2)
     dtbs/rk3288-hl105.dtb         board DTB
     homelearn-hl105-root.img      rootfs image (recorded in manifest.json)
 
@@ -41,10 +41,15 @@ Outputs (in --out):
 """
 
 import argparse
+import bz2
 import gzip
 import hashlib
+import io
 import json
+import lzma
+import shutil
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -106,6 +111,45 @@ CPIO_HDR_SIZE = 110
 CPIO_FIELDS = ("ino", "mode", "uid", "gid", "nlink", "mtime", "filesize",
                "devmajor", "devminor", "rdevmajor", "rdevminor", "namesize",
                "check")
+
+
+def zstd_decompress(data: bytes) -> bytes:
+    try:
+        from compression import zstd  # Python 3.14+
+        return zstd.decompress(data)
+    except ImportError:
+        pass
+    try:
+        import zstandard
+        with zstandard.ZstdDecompressor().stream_reader(
+                io.BytesIO(data), read_across_frames=True) as r:
+            return r.read()
+    except ImportError:
+        pass
+    if shutil.which("zstd"):
+        p = subprocess.run(["zstd", "-d", "-c", "-q"], input=data,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if p.returncode == 0:
+            return p.stdout
+        raise SystemExit("zstd decompression of initramfs failed: "
+                         + p.stderr.decode(errors="replace").strip())
+    raise SystemExit("zstd-compressed initramfs needs Python 3.14+, the "
+                     "zstandard module, or the zstd command")
+
+
+def decompress_cpio(data: bytes) -> bytes:
+    if data[:2] == b"\x1f\x8b":
+        data = gzip.decompress(data)
+    elif data[:4] == b"\x28\xb5\x2f\xfd":
+        data = zstd_decompress(data)
+    elif data[:6] == b"\xfd7zXZ\x00":
+        data = lzma.decompress(data)
+    elif data[:3] == b"BZh":
+        data = bz2.decompress(data)
+    if data[:6] not in (CPIO_MAGIC, b"070702"):
+        raise SystemExit("initramfs is neither compressed cpio nor newc cpio "
+                         f"(magic {data[:4].hex()})")
+    return data
 
 
 def cpio_read(data: bytes) -> list:
@@ -350,11 +394,7 @@ def cmd_build(args) -> int:
 
     kernel = read_file(kernel_p)
     dtb = read_file(dtb_p)
-    initramfs = read_file(initramfs_p)
-    if initramfs[:2] == b"\x1f\x8b":
-        initramfs = gzip.decompress(initramfs)
-    if initramfs[:6] not in (CPIO_MAGIC, b"070702"):
-        raise SystemExit("initramfs is neither gzip cpio nor newc cpio")
+    initramfs = decompress_cpio(read_file(initramfs_p))
 
     entries = cpio_read(initramfs)
     # gen_init_cpio stores paths without the leading slash; keep that form.
@@ -473,9 +513,7 @@ def cmd_verify(args) -> int:
     if files[0][1][:4] != b"\xd0\x0d\xfe\xed":
         print("  ERROR: rk-kernel.dtb is not a DTB")
         return 1
-    entries = cpio_read(gzip.decompress(r["segments"][1])
-                        if r["segments"][1][:2] == b"\x1f\x8b"
-                        else r["segments"][1])
+    entries = cpio_read(decompress_cpio(r["segments"][1]))
     init = cpio_get(entries, "init")
     if not init or b"hl105" not in init:
         print("  ERROR: ramdisk has no HL105 /init")

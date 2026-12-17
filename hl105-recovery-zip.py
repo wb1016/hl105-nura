@@ -295,7 +295,7 @@ def main() -> int:
     q.add_argument("--boot-image", default="out/boot-hl105.img")
     q.add_argument("--rootfs",
                    default="/tmp/postmarketOS-export/homelearn-hl105-root.img")
-    q.add_argument("--out", default="hl105-flash.zip")
+    q.add_argument("--out", default="out/hl105-flash.zip")
     q.add_argument("--compression", choices=sorted(MODES), default="gzip")
     q.add_argument("--level", type=int, default=6,
                    help="compression level (gzip/xz 0..9, lz4 1..9)")

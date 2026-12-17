@@ -117,7 +117,7 @@ The logos are optional. Without them, the boot logo is blank.
 ### Using the stock boot/recovery image from dump
 
 ```sh
-python3 hl105-image.py logos --boot-image /path/to/dumps/boot.img --out logos
+python3 hl105-image.py logos --boot-image dumps/boot.img --out logos
 ```
 
 This reads the `second` segment and unpacks its RSCE (validating each entry's
@@ -250,7 +250,7 @@ Build a TWRP flashable ZIP from the two images:
 ```sh
 python3 hl105-recovery-zip.py build --boot-image out/boot-hl105.img \
     --rootfs /tmp/postmarketOS-export/homelearn-hl105-root.img \
-    --out hl105-flash.zip
+    --out out/hl105-flash.zip
 
 python3 hl105-recovery-zip.py inspect hl105-flash.zip
 ```
