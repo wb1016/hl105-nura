@@ -1,0 +1,8 @@
+[submodule "pmaports"]
+	path = pmaports
+	url = https://gitlab.nura.eco/nura/pmaports.git
+	branch = main
+[submodule "rkbin"]
+	path = rkbin
+	url = https://github.com/rockchip-linux/rkbin.git
+	branch = master

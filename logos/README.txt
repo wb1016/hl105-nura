@@ -1,0 +1,1 @@
+extracted bootlogo goes here.

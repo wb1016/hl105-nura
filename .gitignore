@@ -221,3 +221,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# repo specific
+recovery.img.xz
+recovery.img
+
+blobs/*
+!blobs/README.txt
+dumps/*
+!dumps/README.txt
