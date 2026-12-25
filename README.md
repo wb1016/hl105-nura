@@ -29,7 +29,8 @@ using a mainline kernel and the stock Rockchip boot chain.
 - `git`
 - `pmbootstrap` 3.13.0+
 - `adb`
-- `clang` and `lld` (for the static ARM BT helper, `build-hl105-btup.sh`)
+- `clang` and `lld` (for the static ARM BT and charger helpers,
+  `build-hl105-btup.sh` and `build-hl105-charger.sh`)
 - Python 3 (stdlib only for the scripts)
 - `e2fsprogs` (`tune2fs` and `resize2fs`)
 - ~10 GB free space for building, plus ~32 GB if dumping the full stock flash
@@ -39,6 +40,7 @@ using a mainline kernel and the stock Rockchip boot chain.
 
 ```sh
 git clone https://github.com/wb1016/hl105-nura.git
+cd hl105-nura
 ./repo-init.sh
 ```
 
@@ -51,7 +53,7 @@ These are proprietary vendor files.
 Extract them from your own device, do not redistribute them.
 No root adb is needed here. Readable without root on stock Android system.
 The stock Android system has USB ADB enabled without auth dialog,
-allowing all incomming ADB connections.
+allowing all incoming ADB connections.
 
 Wi-Fi (`brcmfmac`) and Bluetooth (`hci_bcm`) are built into the kernel,
 so the initramfs needs the stock blobs.
@@ -106,44 +108,6 @@ are the inputs for the next step. Verify with:
 
 ```sh
 cd dumps && sha256sum -c SHA256SUMS
-```
-
-## Extracting boot logos
-
-`--logos DIR` expects `logo.bmp` (170,326 B) and `logo_kernel.bmp`(19,160 B).
-They are inside an RSCE (Rockchip resource) image.
-
-The logos are optional. Without them, the boot logo is blank.
-
-### Using the stock boot/recovery image from dump
-
-```sh
-python3 hl105-image.py logos --boot-image dumps/boot.img --out logos
-```
-
-This reads the `second` segment and unpacks its RSCE (validating each entry's
-SHA1) into `logos/logo.bmp` and `logos/logo_kernel.bmp`.
-
-Equivalently, use Rockchip's `resource_tool` from rkbin on the dumped
-`resource` partition image (or the extracted `second` segment):
-
-```sh
-mkdir -p unpack && cd unpack
-resource_tool --unpack --image=/path/to/dumps/resource.img --verbose
-ls -l out/
-```
-
-Both produce `rk-kernel.dtb` (vendor DTB, 133,827 B), `logo.bmp` and
-`logo_kernel.bmp`. RSCE layout: `RSCE` header at offset 0, 0x200-byte `ENTR`
-index entries starting at 0x200, then 512-byte-aligned data; each entry holds
-a SHA1 of its content and its data offset in 512-byte sectors. A whole
-16 MiB partition image works as input (trailing zeros are ignored).
-
-### Using TWRP (if you already have it running)
-
-```sh
-adb exec-out 'dd if=/dev/block/platform/ff0f0000.rksdmmc/by-name/resource bs=4096 count=4096 2>/dev/null' > dumps/resource.img
-python3 hl105-image.py logos --resource dumps/resource.img --out logos
 ```
 
 ## Flashing TWRP
@@ -251,32 +215,40 @@ sudo tune2fs -j /tmp/postmarketOS-export/homelearn-hl105-root.img
 sudo resize2fs -s /tmp/postmarketOS-export/homelearn-hl105-root.img
 ```
 
-Execute image builder:
+Build Bluetooth helper executable. without it, the built-in `hci_bcm` controller auto-powers off before `bluetoothd` starts and the HCD blob is not present in the rootfs.
+```sh
+./build-hl105-btup.sh out/hl105-btup-arm
+```
+
+Build charging-mode helper to add power-off-state charging animation.
+```sh
+./build-hl105-charger.sh out/hl105-charger-arm
+```
+
+Now execute image builder:
 - 16 KiB pages, stock A0 addresses, Rockchip custom SHA-1 `id` over kernel/ramdisk/second
 - packs `rk-kernel.dtb` into an RSCE resource image in `second`
 - replaces the initramfs `/init` with that mounts the `userdata` partition ,`switch_root`s
-- keeps Nura's configfs USB gadget the firmware path and `unudhcpd`
+- keeps Nura's configfs USB gadget the firmware path and `unudhcpd`\
 ```sh
-./build-hl105-btup.sh out/hl105-btup-arm
 python3 hl105-image.py export --export /tmp/postmarketOS-export --out out \
-    --firmware blobs --logos logos --bt-helper out/hl105-btup-arm
+    --firmware blobs --bt-helper out/hl105-btup-arm \
+    --charger-helper out/hl105-charger-arm
+```
+
+Then, veriy the image.
+```sh
 
 python3 hl105-image.py verify out/boot-hl105.img
 ```
+
+`hl105-image.py selftest` checks the builders.
+All options are optional.
 
 `out/` contains `boot-hl105.img`, `hl105.resource`, `hl105-initramfs.cpio`
 and `manifest.json` (sha256 of inputs/outputs, boot image constants and id).
 The rootfs image is the exported (and TWRP-prepared) `homelearn-hl105-root.img`.
 It is not modified by `hl105-image.py` and its hash is in `manifest.json`.
-
-All options are optional, but `--firmware` is needed for Wi-Fi/BT and
-`--bt-helper` (static ARM helper built by `build-hl105-btup.sh`, requires
-`clang` and `lld`) is recommended: without it the built-in `hci_bcm` controller
-auto-powers off before `bluetoothd` starts and the HCD blob is not present in
-the rootfs. `--logos DIR` and `--cmdline STR` (default `panic=5`; the loader
-ignores the header cmdline and builds bootargs from the CRC-protected
-`parameter` block) are the remaining options.
-`hl105-image.py selftest` checks the builders.
 
 ## Flashing with TWRP
 
@@ -290,7 +262,7 @@ python3 hl105-recovery-zip.py build --boot-image out/boot-hl105.img \
 python3 hl105-recovery-zip.py inspect out/hl105-flash.zip
 ```
 
-The ZIP holds compressed images plus a shell `update-binary`
+The ZIP contains compressed images plus a shell `update-binary`
 that streams `unzip -p | gunzip -c | dd` into the partitions,
 with a sha1 check before and after each `dd`. It then runs TWRP's built-in
 `e2fsck` and `resize2fs` on `userdata` so the small ext4 rootfs expands to

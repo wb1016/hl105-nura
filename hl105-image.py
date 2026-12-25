@@ -21,7 +21,8 @@ in `pmbootstrap init`; this script works with any of them.
 
 Usage:
     hl105-image.py export  [--export DIR] [--out DIR] [--firmware DIR]
-                           [--logos DIR] [--bt-helper FILE] [--cmdline STR]
+                           [--logos DIR] [--bt-helper FILE]
+                           [--charger-helper FILE] [--cmdline STR]
     hl105-image.py verify  IMAGE
     hl105-image.py logos   --resource FILE|--boot-image FILE [--out DIR]
     hl105-image.py selftest
@@ -427,6 +428,10 @@ def cmd_build(args) -> int:
     if args.bt_helper:
         cpio_set(entries, cpio_canonical(entries, "bin/hl105-btup"),
                  read_file(Path(args.bt_helper)), 0o100755)
+    if args.charger_helper:
+        cpio_ensure_dir(entries, "bin")
+        cpio_set(entries, cpio_canonical(entries, "bin/hl105-charger"),
+                 read_file(Path(args.charger_helper)), 0o100755)
     cpio = cpio_write(entries)
 
     files = [("rk-kernel.dtb", dtb)]
@@ -472,6 +477,7 @@ def cmd_build(args) -> int:
         "firmware": [n for n, _ in firmware],
         "logos": [n for n, _ in files[1:]],
         "bt_helper": bool(args.bt_helper),
+        "charger_helper": bool(args.charger_helper),
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
@@ -518,8 +524,13 @@ def cmd_verify(args) -> int:
     if not init or b"hl105" not in init:
         print("  ERROR: ramdisk has no HL105 /init")
         return 1
+    chg = cpio_get(entries, "bin/hl105-charger")
+    if b"hl105-charger" in init and not chg:
+        print("  WARNING: /init supports hl105-charger but the helper is "
+              "missing (charger mode disabled)")
     print(f"  cpio     {len(entries)} entries, HL105 /init present "
-          f"({len(init)} B)")
+          f"({len(init)} B)" +
+          (f", hl105-charger present ({len(chg)} B)" if chg else ""))
     print("  VERIFY_OK")
     return 0
 
@@ -598,6 +609,9 @@ def main() -> int:
     q.add_argument("--firmware", help="directory with the three brcm blobs")
     q.add_argument("--logos", help="directory with logo.bmp + logo_kernel.bmp")
     q.add_argument("--bt-helper", help="optional static ARM hl105-btup binary")
+    q.add_argument("--charger-helper",
+                   help="optional static ARM hl105-charger binary "
+                        "(enables initramfs charger-mode animation)")
     q.add_argument("--cmdline", default=DEFAULT_CMDLINE,
                    help="boot image cmdline (ignored by the stock loader)")
     q.set_defaults(fn=cmd_build)

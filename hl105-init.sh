@@ -47,12 +47,11 @@ write_kpanic() {
 
 # ---------------------------------------------------------------- base mounts
 # /init_functions.sh is part of the Nura initramfs (00-initramfs-base.files).
+# Mount /proc, /sys and /dev first: charger-mode detection only needs those,
+# and must run before Nura USB/firmware setup and before userdata is mounted.
 if [ -f /init_functions.sh ]; then
 	. /init_functions.sh
 	mount_proc_sys_dev
-	setup_firmware_path
-	setup_usb_network
-	start_unudhcpd
 else
 	log "WARNING: /init_functions.sh missing; using minimal mounts"
 	mount -t proc proc /proc
@@ -73,6 +72,61 @@ fi
 	echo "--- firmware path"
 	cat /sys/module/firmware_class/parameters/path 2>/dev/null
 } > "$KLOG" 2>&1
+
+# --------------------------------------------- charger mode (animation)
+# Cold power-on with the charger attached (or any boot at <= 5 % battery)
+# stays out of Nura: /bin/hl105-charger reads RC5T619 CHGSTATE/SOC and the
+# RK3288 CRU GLB_RST_ST register, then draws the charging animation on
+# /dev/fb0 while polling the PMIC.  A 2 s POWER hold returns here and
+# continues the normal boot below; unplugging the charger cuts PMIC power.
+if [ -x /bin/hl105-charger ]; then
+	CHG_INFO=$(/bin/hl105-charger detect 2>>"$KLOG")
+	CHG_RC=$?
+	log "charger detect rc=$CHG_RC: $CHG_INFO"
+	case " $CHG_INFO " in
+	*" mode=charger "*)
+		CHG_MODE=charger
+		;;
+	*)
+		CHG_MODE=normal
+		;;
+	esac
+else
+	CHG_MODE=normal
+	log "charger helper missing; using normal boot"
+fi
+
+if [ "$CHG_MODE" = charger ]; then
+	# Stop fbcon from drawing logs/cursor over the animation.  If we later
+	# leave charger mode to boot Nura, rebind fbcon so tty0 logs stay visible.
+	VTCON=""
+	for v in /sys/class/vtconsole/vtcon*; do
+		[ -f "$v/name" ] || continue
+		if grep -q "frame buffer" "$v/name" 2>/dev/null; then
+			VTCON="$v"
+			if [ "$(cat "$v/bind" 2>/dev/null)" = "1" ]; then
+				echo 0 > "$v/bind" 2>/dev/null || true
+			fi
+		fi
+	done
+	log "charger mode: fbcon vtcon=${VTCON:-none}"
+	write_kpanic
+	/bin/hl105-charger run >> "$KLOG" 2>&1
+	CHG_RC=$?
+	log "charger run exited rc=$CHG_RC; continuing normal boot"
+	if [ -n "$VTCON" ] && [ -e "$VTCON/bind" ]; then
+		if [ "$(cat "$VTCON/bind" 2>/dev/null)" != "1" ]; then
+			echo 1 > "$VTCON/bind" 2>/dev/null || true
+		fi
+	fi
+	write_kpanic
+fi
+
+if [ -f /init_functions.sh ]; then
+	setup_firmware_path
+	setup_usb_network
+	start_unudhcpd
+fi
 
 # --------------------------------------------- optional Bluetooth bring-up
 # hci_bcm is built in; hci_register_dev auto-powers hci0 with HCI_AUTO_OFF
